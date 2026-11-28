@@ -46,6 +46,9 @@ final class ResultsTranslationForm extends FormBase {
       : (string) ($ui['frenchContent'] ?? $this->t('French content'));
 
     $form['#theme_wrappers'] = [];
+    $form['intro'] = [
+      '#markup' => '<h2>' . $this->t('Translate free-text answers') . '</h2>',
+    ];
     $form['translations'] = ['#type' => 'container', '#tree' => TRUE];
     $form['status'] = [
       '#type' => 'container',
@@ -82,7 +85,7 @@ final class ResultsTranslationForm extends FormBase {
     $form['submit'] = [
       '#type' => 'submit',
       '#value' => $this->t('Save translations'),
-      '#attributes' => ['class' => ['visually-hidden']],
+      '#attributes' => ['class' => ['btn', 'btn-default']],
     ];
     return $form;
   }
@@ -90,7 +93,8 @@ final class ResultsTranslationForm extends FormBase {
   public function submitForm(array &$form, FormStateInterface $form_state): void {
     $this->saveTranslations($form_state);
     $this->messenger()->addStatus($this->t('Result translations saved.'));
-    $form_state->setRedirect('aia.results');
+    $path = explode('/', trim($this->getRequest()->getPathInfo(), '/'))[0] ?? '';
+    $form_state->setRedirect($path === 'eia' ? 'aia.results_fr' : 'aia.results');
   }
 
   public function saveTranslationAjax(array &$form, FormStateInterface $form_state): array {

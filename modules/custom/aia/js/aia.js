@@ -68,6 +68,7 @@
     });
     Object.assign(state.data, checkboxValues);
     state.completed = false;
+    state.interfaceLanguage = document.documentElement.lang === 'fr' ? 'fr' : 'en';
     state.updatedAt = Math.max(Date.now(), Number(state.updatedAt || 0) + 1);
     drupalSettings.aia.state = state;
     storageSet('localStorage', storageKey, JSON.stringify(state));
@@ -148,6 +149,20 @@
     }
   }
 
+  function navigateWhenAjaxSettles(link, startedAt = Date.now()) {
+    const instances = Drupal.ajax && Drupal.ajax.instances
+      ? Drupal.ajax.instances
+      : [];
+    if (
+      Object.values(instances).some((instance) => instance && instance.ajaxing) &&
+      Date.now() - startedAt < 10000
+    ) {
+      window.setTimeout(() => navigateWhenAjaxSettles(link, startedAt), 30);
+      return;
+    }
+    window.location.assign(link.href);
+  }
+
   function parseSavedState(value) {
     if (!value || value.length > maximumPayloadSize) {
       return null;
@@ -193,7 +208,17 @@
 
         if (restorePending) {
           storageRemove('sessionStorage', restoreGuardKey);
+          const restoredLanguage = savedState && savedState.interfaceLanguage;
+          currentState.interfaceLanguage = restoredLanguage || document.documentElement.lang;
           storageSet('localStorage', storageKey, JSON.stringify(currentState));
+          if (restoredLanguage === 'fr' && /^\/aia(?:\/|$)/.test(window.location.pathname)) {
+            window.location.replace(window.location.pathname.replace(/^\/aia/, '/eia'));
+            return;
+          }
+          if (restoredLanguage === 'en' && /^\/eia(?:\/|$)/.test(window.location.pathname)) {
+            window.location.replace(window.location.pathname.replace(/^\/eia/, '/aia'));
+            return;
+          }
         }
         else if (savedValue && !savedState) {
           storageRemove('localStorage', storageKey);
@@ -223,13 +248,15 @@
           snapshot();
           queueConditionalRebuild(event.target);
         });
-        form.addEventListener('submit', () => {
+        form.addEventListener('submit', (event) => {
           window.clearTimeout(conditionalTimer);
+          if (event.submitter && event.submitter.matches('[data-aia-reset]')) {
+            return;
+          }
           snapshot();
         }, true);
         window.addEventListener('pagehide', () => {
           window.clearTimeout(conditionalTimer);
-          snapshot();
         });
         updateScore(currentState);
       });
@@ -287,6 +314,21 @@
         form.addEventListener('change', snapshotTranslations);
         form.addEventListener('submit', snapshotTranslations, true);
         window.addEventListener('pagehide', snapshotTranslations);
+      });
+
+      once('aia-result-export', '[data-aia-result-export]', context).forEach((link) => {
+        link.addEventListener('pointerdown', () => {
+          if (
+            document.activeElement instanceof HTMLTextAreaElement &&
+            document.activeElement.closest('#aia-results-translation-form')
+          ) {
+            document.activeElement.blur();
+          }
+        });
+        link.addEventListener('click', (event) => {
+          event.preventDefault();
+          navigateWhenAjaxSettles(link);
+        });
       });
 
       once('aia-print', '[data-aia-print]', context).forEach((button) => {

@@ -46,4 +46,19 @@ final class InstitutionDirectoryTest extends TestCase {
     self::assertSame(['cra-arc', 'aafc-aac'], array_column($frenchChoices, 'value'));
   }
 
+  /**
+   * The Hamilton-Oshawa institution name uses the approved spelling.
+   */
+  public function testHamiltonOshawaPortAuthorityName(): void {
+    $choices = InstitutionDirectory::mapOrganizations([
+      'hampa-apham' => [
+        'en' => 'Hamilton-Oshawa Port Authority (HOPA)',
+        'fr' => 'Administration portuaire de Hamilton-Oshawa (APHO)',
+      ],
+    ]);
+
+    self::assertSame('Hamilton-Oshawa Port Authority (HOPA)', $choices[0]['text']['default']);
+    self::assertSame('Administration portuaire de Hamilton-Oshawa (APHO)', $choices[0]['text']['fr']);
+  }
+
 }

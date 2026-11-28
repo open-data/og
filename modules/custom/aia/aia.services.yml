@@ -15,7 +15,7 @@ services:
 
   aia.assessment_report_builder:
     class: Drupal\aia\AssessmentReportBuilder
-    arguments: ['@aia.survey_repository', '@aia.score_calculator']
+    arguments: ['@aia.survey_repository', '@aia.score_calculator', '@aia.condition_evaluator']
 
   aia.portable_assessment_builder:
     class: Drupal\aia\PortableAssessmentBuilder

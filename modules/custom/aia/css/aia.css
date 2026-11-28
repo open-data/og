@@ -67,6 +67,8 @@
 
 .aia-assessment fieldset,
 .aia-assessment fieldset.aia-panel {
+  width: 100%;
+  max-width: 100%;
   margin-block: 0 1.5rem;
   padding: 0;
   border: 0;
@@ -103,6 +105,7 @@
 }
 
 .aia-question-help > summary {
+  margin-inline: 0;
   color: #284162;
   cursor: pointer;
   font-weight: 700;

@@ -12,6 +12,7 @@ final class AssessmentReportBuilder {
   public function __construct(
     private readonly SurveyRepository $surveyRepository,
     private readonly ScoreCalculator $scoreCalculator,
+    private readonly ConditionEvaluator $conditionEvaluator,
   ) {}
 
   /**
@@ -35,6 +36,13 @@ final class AssessmentReportBuilder {
     foreach ($this->surveyRepository->getQuestions() as $question) {
       $name = (string) ($question['name'] ?? '');
       if ($name === '' || !array_key_exists($name, $answers)) {
+        continue;
+      }
+      if (
+        !$this->conditionEvaluator->evaluate($question['_page']['visibleIf'] ?? NULL, $answers) ||
+        !$this->conditionEvaluator->evaluate($question['_panel']['visibleIf'] ?? NULL, $answers) ||
+        !$this->conditionEvaluator->evaluate($question['visibleIf'] ?? NULL, $answers)
+      ) {
         continue;
       }
       $answer = $answers[$name];

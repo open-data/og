@@ -11,7 +11,7 @@
   <p class="aia-version">{{ ui.version }}</p>
 
   <div class="aia-file-actions">
-    <a class="btn btn-success aia-save" href="{{ export_url }}" download="AIA Results.json">{{ ui.saveButton }}</a>
+    <a class="btn btn-success aia-save" href="{{ export_url }}" download="AIA Results.json" data-aia-result-export>{{ ui.saveButton }}</a>
     {{ reset_form }}
   </div>
 
@@ -129,6 +129,7 @@
     {{ translation_form.form_build_id }}
     {{ translation_form.form_token }}
     {{ translation_form.form_id }}
+    {{ translation_form.intro }}
     {{ translation_form.status }}
   {% for key, section in sections %}
     {% if section.items %}
@@ -170,8 +171,8 @@
 
   <section class="aia-export">
     <h2>{{ ui.export }}</h2>
-    <a class="btn btn-default" href="{{ pdf_urls.en }}">{{ ui.exportEnglishResults }}</a>
-    <a class="btn btn-default" href="{{ pdf_urls.fr }}">{{ ui.exportFrenchResults }}</a>
+    <a class="btn btn-default" href="{{ pdf_urls.en }}" data-aia-result-export>{{ ui.exportEnglishResults }}</a>
+    <a class="btn btn-default" href="{{ pdf_urls.fr }}" data-aia-result-export>{{ ui.exportFrenchResults }}</a>
   </section>
   <p class="aia-report-problem mrgn-tp-lg">
     <a class="btn btn-default" href="{{ report_problem.url }}">{{ report_problem.title }}</a>

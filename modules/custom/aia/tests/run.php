@@ -10,6 +10,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 
 use Drupal\aia\ConditionEvaluator;
+use Drupal\aia\AssessmentReportBuilder;
 use Drupal\aia\InstitutionDirectory;
 use Drupal\aia\PortableAssessmentBuilder;
 use Drupal\aia\ScoreCalculator;
@@ -85,6 +86,9 @@ aia_assert(in_array('cra-arc', $institutionValues, TRUE), 'CRA uses the Open Gov
 $aafc = array_values(array_filter($institutionChoices, static fn (array $choice): bool => $choice['value'] === 'aafc-aac'))[0];
 aia_assert($aafc['text']['default'] === 'Agriculture and Agri-Food Canada', 'Organization English titles are used.');
 aia_assert($aafc['text']['fr'] === 'Agriculture et Agroalimentaire Canada', 'Organization French titles are used.');
+$hopa = array_values(array_filter($institutionChoices, static fn (array $choice): bool => $choice['value'] === 'hampa-apham'))[0];
+aia_assert($hopa['text']['default'] === 'Hamilton-Oshawa Port Authority (HOPA)', 'HOPA uses the approved English name.');
+aia_assert($hopa['text']['fr'] === 'Administration portuaire de Hamilton-Oshawa (APHO)', 'HOPA uses the approved French name.');
 $frenchChoices = InstitutionDirectory::mapOrganizations([
   'cra-arc' => ['en' => 'Canada Revenue Agency', 'fr' => 'Agence du revenu du Canada'],
   'aafc-aac' => ['en' => 'Agriculture and Agri-Food Canada', 'fr' => 'Agriculture et Agroalimentaire Canada'],
@@ -97,6 +101,49 @@ $repositoryReflection = new ReflectionClass(SurveyRepository::class);
 $repository = $repositoryReflection->newInstanceWithoutConstructor();
 $surveyProperty = $repositoryReflection->getProperty('survey');
 $surveyProperty->setValue($repository, []);
+$uiProperty = $repositoryReflection->getProperty('uiData');
+$uiProperty->setValue($repository, [
+  'en' => [
+    'resultSectionPD' => 'Project details',
+    'resultSectionRQA' => 'Risk questions',
+    'resultSectionMQA' => 'Mitigation questions',
+  ],
+]);
+$surveyProperty->setValue($repository, [
+  'pages' => [
+    [
+      'name' => 'visible-page',
+      'elements' => [
+        ['type' => 'text', 'name' => 'shown', 'title' => 'Shown'],
+        ['type' => 'text', 'name' => 'hidden-question', 'title' => 'Hidden question', 'visibleIf' => '{showQuestion} = "yes"'],
+        [
+          'type' => 'panel',
+          'visibleIf' => '{showPanel} = "yes"',
+          'elements' => [
+            ['type' => 'text', 'name' => 'hidden-panel', 'title' => 'Hidden panel answer'],
+          ],
+        ],
+      ],
+    ],
+    [
+      'name' => 'hidden-page',
+      'visibleIf' => '{showPage} = "yes"',
+      'elements' => [
+        ['type' => 'text', 'name' => 'hidden-page-answer', 'title' => 'Hidden page answer'],
+      ],
+    ],
+  ],
+]);
+$report = (new AssessmentReportBuilder($repository, $calculator, $evaluator))->build([
+  'shown' => 'visible',
+  'hidden-question' => 'stale',
+  'hidden-panel' => 'stale',
+  'hidden-page-answer' => 'stale',
+], [], 'en', 'en');
+aia_assert(
+  array_column($report['project']['items'], 'name') === ['shown'],
+  'Reports exclude stale answers hidden by page, panel, and question conditions.',
+);
 $aliasBuilder = $repositoryReflection->getMethod('buildDepartmentAliases');
 $aliasBuilder->invoke($repository, [
   ['value' => '001', 'text' => ['default' => 'Agriculture and Agri-Food (Department of)', 'fr' => 'Agriculture et de l’Agroalimentaire (Ministère de l’)']],

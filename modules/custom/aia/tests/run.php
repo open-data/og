@@ -246,6 +246,11 @@ aia_assert(
   ($clientScoring['questions']['decisionSector1']['values']['item6-1'] ?? NULL) === 1,
   'Immediate browser scoring uses the authoritative Q30 value.',
 );
+aia_assert(
+  ($clientScoring['visibility']['consultationImplementation1'] ?? []) ===
+    ['{projectDetailsPhase} = "item2"'],
+  'Browser state receives inherited phase visibility conditions.',
+);
 aia_assert($calculator->sectionKey('impact4A') === 'impactA', 'Risk section keys strip every digit.');
 aia_assert($calculator->sectionKey('fairnessDesign10', TRUE) === 'fairnessDesign0', 'Mitigation section keys strip the first digit.');
 $sampleAreas = $calculator->areaBreakdowns($questions, [

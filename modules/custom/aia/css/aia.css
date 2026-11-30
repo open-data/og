@@ -243,6 +243,17 @@
   margin-block-end: 1rem;
 }
 
+.aia-translation-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+
+.aia-table-responsive {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .aia-export {
   margin-block-start: 2rem;
 }

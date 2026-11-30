@@ -7,6 +7,9 @@
   const conditionalDelay = 120;
   let conditionalTimer;
   let conditionalTarget;
+  let translationSaveTimer;
+  let translationSavePending = false;
+  let translationSaveButton;
 
   function storageGet(type, key) {
     try {
@@ -35,8 +38,142 @@
     }
   }
 
+  function splitCondition(expression, operator) {
+    const parts = [];
+    const needle = ` ${operator} `;
+    let start = 0;
+    let depth = 0;
+    let quote = null;
+    for (let index = 0; index < expression.length; index++) {
+      const character = expression[index];
+      if (quote) {
+        if (character === quote && expression[index - 1] !== '\\') {
+          quote = null;
+        }
+        continue;
+      }
+      if (character === '"' || character === "'") {
+        quote = character;
+      }
+      else if (character === '(') {
+        depth++;
+      }
+      else if (character === ')') {
+        depth--;
+      }
+      else if (
+        depth === 0 &&
+        expression.slice(index, index + needle.length).toLowerCase() === needle
+      ) {
+        parts.push(expression.slice(start, index).trim());
+        index += needle.length - 1;
+        start = index + 1;
+      }
+    }
+    if (!parts.length) {
+      return [expression];
+    }
+    parts.push(expression.slice(start).trim());
+    return parts;
+  }
+
+  function stripConditionParentheses(expression) {
+    let result = expression.trim();
+    while (result.startsWith('(') && result.endsWith(')')) {
+      let depth = 0;
+      let wrapped = true;
+      for (let index = 0; index < result.length; index++) {
+        depth += result[index] === '(' ? 1 : result[index] === ')' ? -1 : 0;
+        if (depth === 0 && index < result.length - 1) {
+          wrapped = false;
+          break;
+        }
+      }
+      if (!wrapped || depth !== 0) {
+        break;
+      }
+      result = result.slice(1, -1).trim();
+    }
+    return result;
+  }
+
+  function parseConditionLiteral(literal) {
+    const value = literal.trim();
+    if (value.startsWith('[') && value.endsWith(']')) {
+      try {
+        const decoded = JSON.parse(value);
+        if (Array.isArray(decoded) && decoded.length) {
+          return String(decoded[0]);
+        }
+      }
+      catch (error) {
+        return value;
+      }
+    }
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      return value.slice(1, -1);
+    }
+    return value;
+  }
+
+  function conditionMatches(expression, answers) {
+    const normalized = stripConditionParentheses(String(expression || ''));
+    if (!normalized) {
+      return true;
+    }
+    const orParts = splitCondition(normalized, 'or');
+    if (orParts.length > 1) {
+      return orParts.some((part) => conditionMatches(part, answers));
+    }
+    const andParts = splitCondition(normalized, 'and');
+    if (andParts.length > 1) {
+      return andParts.every((part) => conditionMatches(part, answers));
+    }
+    const match = normalized.match(/^\{([A-Za-z0-9_-]+)\}\s*(=|!=|contains)\s*(.+)$/i);
+    if (!match) {
+      return false;
+    }
+    const actual = answers[match[1]];
+    const expected = parseConditionLiteral(match[3]);
+    if (match[2].toLowerCase() === 'contains') {
+      return Array.isArray(actual)
+        ? actual.includes(expected)
+        : typeof actual === 'string' && actual.includes(expected);
+    }
+    const equal = Array.isArray(actual)
+      ? actual.includes(expected)
+      : String(actual ?? '') === String(expected);
+    return match[2] === '!=' ? !equal : equal;
+  }
+
+  function normalizeVisibleState(state) {
+    const visibility = drupalSettings.aia && drupalSettings.aia.scoring
+      ? drupalSettings.aia.scoring.visibility || {}
+      : {};
+    let changed;
+    do {
+      changed = false;
+      Object.entries(visibility).forEach(([name, conditions]) => {
+        if (
+          Object.prototype.hasOwnProperty.call(state.data, name) &&
+          conditions.some((condition) => !conditionMatches(condition, state.data))
+        ) {
+          delete state.data[name];
+          changed = true;
+        }
+      });
+    } while (changed);
+    return state;
+  }
+
   function mirrorForm(form) {
     const state = JSON.parse(JSON.stringify(drupalSettings.aia.state));
+    if (!state.data || Array.isArray(state.data)) {
+      state.data = Object.assign({}, state.data || {});
+    }
     const ignored = new Set([
       'form_build_id',
       'form_token',
@@ -67,8 +204,11 @@
       }
     });
     Object.assign(state.data, checkboxValues);
+    normalizeVisibleState(state);
     state.completed = false;
     state.interfaceLanguage = document.documentElement.lang === 'fr' ? 'fr' : 'en';
+    state.baseRevision = Number(state.baseRevision ?? state.updatedAt ?? 0);
+    state.dirty = true;
     state.updatedAt = Math.max(Date.now(), Number(state.updatedAt || 0) + 1);
     drupalSettings.aia.state = state;
     storageSet('localStorage', storageKey, JSON.stringify(state));
@@ -80,6 +220,7 @@
     if (!config || !config.questions) {
       return;
     }
+    normalizeVisibleState(state);
     let raw = 0;
     let mitigation = 0;
     Object.entries(config.questions).forEach(([name, question]) => {
@@ -129,11 +270,37 @@
     conditionalTimer = window.setTimeout(flushConditionalRebuild, conditionalDelay);
   }
 
-  function flushConditionalRebuild() {
+  function ajaxIsBusy() {
     const instances = Drupal.ajax && Drupal.ajax.instances
       ? Drupal.ajax.instances
       : [];
-    if (Object.values(instances).some((instance) => instance && instance.ajaxing)) {
+    return Object.values(instances).some((instance) => instance && instance.ajaxing);
+  }
+
+  function lockConditionalWrapper(wrapper) {
+    window.setTimeout(() => {
+      if (!wrapper || !wrapper.isConnected) {
+        return;
+      }
+      wrapper.inert = true;
+      wrapper.setAttribute('aria-busy', 'true');
+      const release = () => {
+        if (!wrapper.isConnected) {
+          return;
+        }
+        if (ajaxIsBusy()) {
+          window.setTimeout(release, 30);
+          return;
+        }
+        wrapper.inert = false;
+        wrapper.removeAttribute('aria-busy');
+      };
+      window.setTimeout(release, 30);
+    }, 0);
+  }
+
+  function flushConditionalRebuild() {
+    if (ajaxIsBusy()) {
       conditionalTimer = window.setTimeout(flushConditionalRebuild, 30);
       return;
     }
@@ -146,17 +313,45 @@
         : null;
     if (liveTarget) {
       liveTarget.dispatchEvent(new CustomEvent('aia:conditional-change', {bubbles: true}));
+      lockConditionalWrapper(liveTarget.closest('#aia-form-wrapper'));
     }
   }
 
+  function flushTranslationSave() {
+    window.clearTimeout(translationSaveTimer);
+    translationSaveTimer = null;
+    if (!translationSaveButton || !translationSaveButton.isConnected) {
+      translationSavePending = false;
+      return;
+    }
+    if (ajaxIsBusy()) {
+      translationSavePending = true;
+      translationSaveTimer = window.setTimeout(flushTranslationSave, 30);
+      return;
+    }
+    translationSavePending = false;
+    translationSaveButton.dispatchEvent(new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    }));
+  }
+
+  function queueTranslationSave(button, immediate = false) {
+    translationSaveButton = button;
+    translationSavePending = true;
+    window.clearTimeout(translationSaveTimer);
+    translationSaveTimer = window.setTimeout(
+      flushTranslationSave,
+      immediate ? 0 : 250,
+    );
+  }
+
   function navigateWhenAjaxSettles(link, startedAt = Date.now()) {
-    const instances = Drupal.ajax && Drupal.ajax.instances
-      ? Drupal.ajax.instances
-      : [];
-    if (
-      Object.values(instances).some((instance) => instance && instance.ajaxing) &&
-      Date.now() - startedAt < 10000
-    ) {
+    if (translationSavePending || translationSaveTimer) {
+      flushTranslationSave();
+    }
+    if (ajaxIsBusy() && Date.now() - startedAt < 10000) {
       window.setTimeout(() => navigateWhenAjaxSettles(link, startedAt), 30);
       return;
     }
@@ -191,17 +386,26 @@
     if (!savedState || !hasAnswers(savedState)) {
       return false;
     }
-    const savedRevision = Number(savedState.updatedAt || 0);
-    if (savedRevision === 0) {
+    if (savedState.dirty !== true) {
       return !hasAnswers(currentState);
     }
-    return savedRevision > Number(currentState.updatedAt || 0);
+    const currentRevision = Number(currentState.baseRevision ?? currentState.updatedAt ?? 0);
+    const savedBaseRevision = Number(savedState.baseRevision ?? 0);
+    return currentRevision === 0 || savedBaseRevision === currentRevision;
   }
 
   Drupal.behaviors.aiaActions = {
     attach(context) {
       once('aia-browser-state', '#aia-assessment-form', context).forEach((form) => {
         const currentState = drupalSettings.aia.state;
+        if (!currentState.data || Array.isArray(currentState.data)) {
+          currentState.data = Object.assign({}, currentState.data || {});
+        }
+        currentState.baseRevision = Number(
+          currentState.baseRevision ?? currentState.updatedAt ?? 0,
+        );
+        currentState.dirty = false;
+        normalizeVisibleState(currentState);
         const savedValue = storageGet('localStorage', storageKey);
         const savedState = parseSavedState(savedValue);
         const restorePending = storageGet('sessionStorage', restoreGuardKey);
@@ -307,16 +511,31 @@
             }
           });
           saved.translationsOnResult = translations;
-          saved.updatedAt = Math.max(Date.now(), Number(saved.updatedAt || 0) + 1);
+          saved.dirty = true;
           storageSet('localStorage', storageKey, JSON.stringify(saved));
         };
-        form.addEventListener('input', snapshotTranslations);
-        form.addEventListener('change', snapshotTranslations);
+        const saveButton = form.querySelector('[data-aia-translation-save]');
+        form.addEventListener('input', () => {
+          snapshotTranslations();
+          if (saveButton) {
+            queueTranslationSave(saveButton);
+          }
+        });
+        form.addEventListener('change', () => {
+          snapshotTranslations();
+          if (saveButton) {
+            queueTranslationSave(saveButton);
+          }
+        });
         form.addEventListener('submit', snapshotTranslations, true);
         window.addEventListener('pagehide', snapshotTranslations);
       });
 
-      once('aia-result-export', '[data-aia-result-export]', context).forEach((link) => {
+      once(
+        'aia-result-navigation',
+        '[data-aia-result-export], [data-aia-result-navigation]',
+        context,
+      ).forEach((link) => {
         link.addEventListener('pointerdown', () => {
           if (
             document.activeElement instanceof HTMLTextAreaElement &&
@@ -327,6 +546,9 @@
         });
         link.addEventListener('click', (event) => {
           event.preventDefault();
+          if (translationSaveButton && translationSavePending) {
+            queueTranslationSave(translationSaveButton, true);
+          }
           navigateWhenAjaxSettles(link);
         });
       });

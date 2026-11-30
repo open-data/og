@@ -2,7 +2,7 @@
   <div class="aia-toolbar-links">
     <nav class="aia-language-links" aria-label="{{ 'Language selection'|t }}">
       {% for link in language_links %}
-        <a class="btn btn-default" href="{{ link.url }}" hreflang="{{ link.langcode }}">{{ link.title }}</a>
+        <a class="btn btn-default" href="{{ link.url }}" hreflang="{{ link.langcode }}" data-aia-result-navigation>{{ link.title }}</a>
       {% endfor %}
     </nav>
     <a class="btn btn-default aia-source-link" href="{{ ui.linkProjectAnchor }}">{{ ui.linkProjectText }}</a>
@@ -42,7 +42,8 @@
     <h3>{{ ui.currentScore }}: {{ score.total }}</h3>
     <h3>{{ ui.rawRiskScore }}: {{ score.raw }}</h3>
     {% set risk_breakdown = breakdowns.risk %}
-    <table class="table table-striped table-hover">
+    <div class="aia-table-responsive">
+      <table class="table table-striped table-hover">
       <thead>
         <tr>
           <th scope="col">{{ risk_breakdown.headers.area }}</th>
@@ -67,11 +68,13 @@
           <td>{{ risk_breakdown.totals.maximum }}</td>
         </tr>
       </tbody>
-    </table>
+      </table>
+    </div>
 
     <h3>{{ ui.mitigationScore }}: {{ score.mitigation }}</h3>
     {% set mitigation_breakdown = breakdowns.mitigation %}
-    <table class="table table-striped table-hover">
+    <div class="aia-table-responsive">
+      <table class="table table-striped table-hover">
       <thead>
         <tr>
           <th scope="col">{{ mitigation_breakdown.headers.area }}</th>
@@ -96,7 +99,8 @@
           <td>{{ mitigation_breakdown.totals.maximum }}</td>
         </tr>
       </tbody>
-    </table>
+      </table>
+    </div>
   </section>
 
   <section class="aia-requirements" id="aia-requirements">
@@ -125,7 +129,7 @@
   </section>
 
   <h2 id="aia-questions">Section 3: {{ ui.resultSectionQA }}</h2>
-  <form{{ translation_form.attributes }}>
+  <form id="aia-results-translation-form" method="post"{{ translation_form.attributes }}>
     {{ translation_form.form_build_id }}
     {{ translation_form.form_token }}
     {{ translation_form.form_id }}

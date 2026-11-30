@@ -71,6 +71,7 @@ final class AiaAssessmentForm extends FormBase {
   public function buildForm(array $form, FormStateInterface $form_state): array {
     $answers = $this->store()->get('answers') ?? [];
     $liveAnswers = array_replace($answers, $this->questionValuesFromBag($form_state->getUserInput()));
+    $this->purgeHiddenAnswers($liveAnswers);
     $pages = $this->visiblePages($liveAnswers);
     $totalPages = count($pages);
     if (!isset($liveAnswers['projectDetailsPhase'])) {
@@ -89,6 +90,7 @@ final class AiaAssessmentForm extends FormBase {
     $form['#attributes']['novalidate'] = 'novalidate';
     $form['#attached']['library'][] = 'aia/assessment';
     $questions = $this->surveyRepository->getQuestions();
+    $serverRevision = (int) ($this->store()->get('updated_at') ?? 0);
     $form['#attached']['drupalSettings']['aia']['state'] = [
       'version' => 'v1.0.1',
       'currentPage' => max(0, $pageNumber - 1),
@@ -97,12 +99,14 @@ final class AiaAssessmentForm extends FormBase {
       'completed' => (bool) $this->store()->get('completed'),
       'answerLanguage' => $this->store()->get('answer_language')
       ?? $this->getRequest()->getLocale(),
-      'updatedAt' => (int) ($this->store()->get('updated_at') ?? 0),
+      'updatedAt' => $serverRevision,
+      'baseRevision' => $serverRevision,
+      'dirty' => FALSE,
     ];
     $form['#attached']['drupalSettings']['aia']['scoring'] =
       $this->scoreCalculator->clientConfig($questions);
-    // Restore only on GET; JavaScript compares updatedAt so newer Drupal
-    // session data is never replaced by an older browser snapshot.
+    // Restore only on GET; JavaScript and the submit handler compare the
+    // browser's base revision with the current Drupal session revision.
     $form['#attached']['drupalSettings']['aia']['allowRestore'] =
       $this->getRequest()->isMethod('GET');
     $form['#attached']['drupalSettings']['aia']['confirmRestart'] = (string) ($ui['alertConfirmRestart'] ?? '');
@@ -557,7 +561,7 @@ final class AiaAssessmentForm extends FormBase {
     if ($pageNumber >= $lastPage) {
       $this->store()->set('completed', TRUE);
       $this->store()->set('answer_language', $this->getRequest()->getLocale());
-      $form_state->setRedirect($this->resultsRoute());
+      $form_state->setRedirect($this->resultsRoute(), [], $this->routeOptions());
       return;
     }
 
@@ -574,7 +578,7 @@ final class AiaAssessmentForm extends FormBase {
     $this->savePageAnswers($form_state, $pageNumber);
     $this->store()->set('completed', TRUE);
     $this->store()->set('answer_language', $this->getRequest()->getLocale());
-    $form_state->setRedirect($this->resultsRoute());
+    $form_state->setRedirect($this->resultsRoute(), [], $this->routeOptions());
   }
 
   /**
@@ -664,7 +668,7 @@ final class AiaAssessmentForm extends FormBase {
     $this->store()->delete('translations');
     $this->store()->delete('answer_language');
     $this->store()->delete('updated_at');
-    $form_state->setRedirect($this->assessmentRoute());
+    $form_state->setRedirect($this->assessmentRoute(), [], $this->routeOptions());
   }
 
   /**
@@ -699,9 +703,11 @@ final class AiaAssessmentForm extends FormBase {
     }
 
     $answers = $this->normalizeImportedAnswers($payload['data']);
+    $this->purgeHiddenAnswers($answers);
     $translations = is_array($payload['translationsOnResult'] ?? NULL)
       ? $this->normalizeImportedTranslations($payload['translationsOnResult'])
       : [];
+    $translations = $this->filterTranslationsForAnswers($translations, $answers);
     $this->store()->set('translations', $translations);
     $this->restorePayload(
       $answers,
@@ -712,11 +718,12 @@ final class AiaAssessmentForm extends FormBase {
       is_string($payload['answerLanguage'] ?? NULL)
         ? $payload['answerLanguage']
         : NULL,
-      (int) ($payload['updatedAt'] ?? 0),
     );
     $this->messenger()->addStatus($this->t('Assessment progress loaded.'));
     $form_state->setRedirect(
       $this->store()->get('completed') ? $this->resultsRoute() : $this->assessmentRoute(),
+      [],
+      $this->routeOptions(),
     );
   }
 
@@ -752,10 +759,27 @@ final class AiaAssessmentForm extends FormBase {
       $form_state->setRebuild();
       return;
     }
+    $currentRevision = (int) ($this->store()->get('updated_at') ?? 0);
+    $currentAnswers = $this->store()->get('answers') ?? [];
+    $hasBaseRevision = array_key_exists('baseRevision', $payload);
+    $baseRevision = (int) ($payload['baseRevision'] ?? 0);
+    if (
+      ($hasBaseRevision && $currentRevision !== 0 && $baseRevision !== $currentRevision) ||
+      (!$hasBaseRevision && $currentAnswers !== [])
+    ) {
+      $this->messenger()->addError($this->t('Browser progress was not restored because newer session data is available.'));
+      $form_state->setRebuild();
+      return;
+    }
     $answers = $this->normalizeImportedAnswers($payload['data']);
-    $this->store()->set('translations', is_array($payload['translationsOnResult'] ?? NULL)
+    $this->purgeHiddenAnswers($answers);
+    $translations = is_array($payload['translationsOnResult'] ?? NULL)
       ? $this->normalizeImportedTranslations($payload['translationsOnResult'])
-      : []);
+      : [];
+    $this->store()->set(
+      'translations',
+      $this->filterTranslationsForAnswers($translations, $answers),
+    );
     $this->restorePayload(
       $answers,
       (int) ($payload['currentPage'] ?? 0),
@@ -765,14 +789,17 @@ final class AiaAssessmentForm extends FormBase {
       is_string($payload['answerLanguage'] ?? NULL)
         ? $payload['answerLanguage']
         : NULL,
-      (int) ($payload['updatedAt'] ?? 0),
     );
     $this->messenger()->addStatus($this->t('Browser progress restored.'));
-    $restoreLanguage = ($payload['interfaceLanguage'] ?? NULL) === 'fr' ? 'fr' : NULL;
+    $restoreLanguage = ($payload['interfaceLanguage'] ?? NULL) === 'fr'
+      ? 'fr'
+      : ($this->isFrenchRequest() ? 'fr' : 'en');
     $form_state->setRedirect(
       $this->store()->get('completed')
         ? ($restoreLanguage === 'fr' ? 'aia.results_fr' : $this->resultsRoute())
         : ($restoreLanguage === 'fr' ? 'aia.assessment_fr' : $this->assessmentRoute()),
+      [],
+      $this->routeOptions($restoreLanguage),
     );
   }
 
@@ -868,6 +895,22 @@ final class AiaAssessmentForm extends FormBase {
   }
 
   /**
+   * Keeps translations only for retained, answered free-text questions.
+   */
+  private function filterTranslationsForAnswers(array $translations, array $answers): array {
+    $questions = $this->surveyRepository->getQuestionsByName();
+    return array_filter(
+      $translations,
+      static fn (string $name): bool =>
+        array_key_exists($name, $answers) &&
+        $answers[$name] !== '' &&
+        $answers[$name] !== NULL &&
+        in_array($questions[$name]['type'] ?? '', ['text', 'comment'], TRUE),
+      ARRAY_FILTER_USE_KEY,
+    );
+  }
+
+  /**
    * Finds the uploaded JSON file regardless of Form API parent naming.
    */
   private function findUploadedFile(mixed $files): ?UploadedFile {
@@ -897,7 +940,6 @@ final class AiaAssessmentForm extends FormBase {
     int $requestedPage,
     ?bool $completed = NULL,
     ?string $answerLanguage = NULL,
-    int $updatedAt = 0,
   ): void {
     $this->purgeHiddenAnswers($answers);
     $lastPage = max(0, count($this->visiblePages($answers)) - 1);
@@ -920,7 +962,7 @@ final class AiaAssessmentForm extends FormBase {
     elseif ($answers !== []) {
       $this->store()->set('answer_language', $this->getRequest()->getLocale());
     }
-    $this->store()->set('updated_at', max($updatedAt, $this->timestamp()));
+    $this->store()->set('updated_at', $this->timestamp());
   }
 
   /**
@@ -963,6 +1005,13 @@ final class AiaAssessmentForm extends FormBase {
 
     $this->purgeHiddenAnswers($answers);
     $this->store()->set('answers', $answers);
+    $this->store()->set(
+      'translations',
+      $this->filterTranslationsForAnswers(
+        $this->store()->get('translations') ?? [],
+        $answers,
+      ),
+    );
     $this->store()->set('updated_at', $this->timestamp());
     $this->store()->delete('completed');
   }
@@ -971,7 +1020,8 @@ final class AiaAssessmentForm extends FormBase {
    * Returns a millisecond revision timestamp for browser/server precedence.
    */
   private function timestamp(): int {
-    return (int) floor(microtime(TRUE) * 1000);
+    $currentRevision = (int) ($this->store()->get('updated_at') ?? 0);
+    return max($currentRevision + 1, (int) floor(microtime(TRUE) * 1000));
   }
 
   /**
@@ -1093,6 +1143,15 @@ final class AiaAssessmentForm extends FormBase {
     return $this->isFrenchRequest()
       ? 'aia.results_fr'
       : 'aia.results';
+  }
+
+  /**
+   * Returns explicit language options so outbound processing keeps the route.
+   */
+  private function routeOptions(?string $langcode = NULL): array {
+    $langcode ??= $this->isFrenchRequest() ? 'fr' : 'en';
+    $language = $this->languageManager->getLanguage($langcode);
+    return $language === NULL ? [] : ['language' => $language];
   }
 
   /**

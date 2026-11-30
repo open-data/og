@@ -72,14 +72,22 @@ final class ScoreCalculator {
   public function clientConfig(array $questions): array {
     $config = [
       'questions' => [],
+      'visibility' => [],
       'maximumRaw' => 0,
       'maximumMitigation' => 0,
     ];
     foreach ($questions as $question) {
+      $name = (string) ($question['name'] ?? '');
+      if ($name !== '') {
+        $config['visibility'][$name] = array_values(array_filter([
+          $question['_page']['visibleIf'] ?? NULL,
+          $question['_panel']['visibleIf'] ?? NULL,
+          $question['visibleIf'] ?? NULL,
+        ], static fn (mixed $condition): bool => is_string($condition) && trim($condition) !== ''));
+      }
       if (!$this->isScoreable($question)) {
         continue;
       }
-      $name = (string) ($question['name'] ?? '');
       $type = $this->scoreType($question);
       $maximum = $this->maximum($question);
       if ($type === self::RAW_SCORE) {

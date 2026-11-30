@@ -57,8 +57,17 @@ final class ResultsController extends ControllerBase {
    * Builds the score and grouped answer report.
    */
   public function view(): array|RedirectResponse {
+    $currentLangcode = $this->resultsLanguageManager->getCurrentLanguage()->getId() === 'fr' ? 'fr' : 'en';
+    $currentLanguage = $this->resultsLanguageManager->getLanguage($currentLangcode);
+    $currentRouteOptions = $currentLanguage === NULL ? [] : ['language' => $currentLanguage];
+    $englishLanguage = $this->resultsLanguageManager->getLanguage('en');
+    $frenchLanguage = $this->resultsLanguageManager->getLanguage('fr');
     if (!$this->store()->get('completed')) {
-      return new RedirectResponse(Url::fromRoute('aia.assessment')->toString());
+      return new RedirectResponse(Url::fromRoute(
+        $currentLangcode === 'fr' ? 'aia.assessment_fr' : 'aia.assessment',
+        [],
+        $currentRouteOptions,
+      )->toString());
     }
 
     $answers = $this->store()->get('answers') ?? [];
@@ -66,14 +75,17 @@ final class ResultsController extends ControllerBase {
     $score = $this->scoreCalculator->calculate($questions, $answers);
     $ui = $this->surveyRepository->getUiData();
     $answerLanguage = $this->store()->get('answer_language') === 'fr' ? 'fr' : 'en';
-    $currentLangcode = $this->resultsLanguageManager->getCurrentLanguage()->getId() === 'fr' ? 'fr' : 'en';
     $otherLangcode = $currentLangcode === 'fr' ? 'en' : 'fr';
     $languageLinks = [];
     $otherLanguage = $this->resultsLanguageManager->getLanguage($otherLangcode);
     if ($otherLanguage !== NULL) {
       $languageLinks[] = [
         'title' => (string) ($ui['swtchLang'] ?? ($otherLangcode === 'fr' ? 'Français' : 'English')),
-        'url' => Url::fromRoute($otherLangcode === 'fr' ? 'aia.results_fr' : 'aia.results')->toString(),
+        'url' => Url::fromRoute(
+          $otherLangcode === 'fr' ? 'aia.results_fr' : 'aia.results',
+          [],
+          ['language' => $otherLanguage],
+        )->toString(),
         'langcode' => $otherLangcode,
       ];
     }
@@ -124,10 +136,22 @@ final class ResultsController extends ControllerBase {
       '#language_links' => $languageLinks,
       '#reset_form' => $this->resultsFormBuilder->getForm(ResetAssessmentForm::class),
       '#translation_form' => $this->resultsFormBuilder->getForm(ResultsTranslationForm::class),
-      '#export_url' => Url::fromRoute('aia.export')->toString(),
+      '#export_url' => Url::fromRoute(
+        $currentLangcode === 'fr' ? 'aia.export_fr' : 'aia.export',
+        [],
+        $currentRouteOptions,
+      )->toString(),
       '#pdf_urls' => [
-        'en' => Url::fromRoute('aia.pdf', ['language' => 'en'])->toString(),
-        'fr' => Url::fromRoute('aia.pdf_fr', ['language' => 'fr'])->toString(),
+        'en' => Url::fromRoute(
+          'aia.pdf',
+          ['language' => 'en'],
+          $englishLanguage === NULL ? [] : ['language' => $englishLanguage],
+        )->toString(),
+        'fr' => Url::fromRoute(
+          'aia.pdf_fr',
+          ['language' => 'fr'],
+          $frenchLanguage === NULL ? [] : ['language' => $frenchLanguage],
+        )->toString(),
       ],
       '#report_problem' => [
         'title' => $currentLangcode === 'fr'
@@ -137,7 +161,11 @@ final class ResultsController extends ControllerBase {
           ? 'https://www.canada.ca/fr/signaler-probleme.html'
           : 'https://www.canada.ca/en/report-problem.html',
       ],
-      '#restart_url' => Url::fromRoute('aia.assessment')->toString(),
+      '#restart_url' => Url::fromRoute(
+        $currentLangcode === 'fr' ? 'aia.assessment_fr' : 'aia.assessment',
+        [],
+        $currentRouteOptions,
+      )->toString(),
       '#attached' => [
         'library' => ['aia/assessment', 'core/drupal.ajax'],
         'drupalSettings' => [

@@ -71,7 +71,12 @@ final class ScoreCalculatorTest extends TestCase {
           ['value' => 'item1-1'],
           ['value' => 'item6-1'],
         ],
-        '_panel' => ['name' => 'decisionSectorPanel-RS'],
+        '_page' => ['visibleIf' => '{phase} = "design"'],
+        '_panel' => [
+          'name' => 'decisionSectorPanel-RS',
+          'visibleIf' => '{enabled} = "yes"',
+        ],
+        'visibleIf' => '{sector} contains "other"',
       ],
       [
         'type' => 'comment',
@@ -82,6 +87,12 @@ final class ScoreCalculatorTest extends TestCase {
     self::assertSame(1, $config['questions']['decisionSector1']['values']['item6-1']);
     self::assertSame(2, $config['maximumRaw']);
     self::assertArrayNotHasKey('decisionSector2', $config['questions']);
+    self::assertSame([
+      '{phase} = "design"',
+      '{enabled} = "yes"',
+      '{sector} contains "other"',
+    ], $config['visibility']['decisionSector1']);
+    self::assertSame([], $config['visibility']['decisionSector2']);
     self::assertSame(0, $this->calculator->value('Other details'));
   }
 

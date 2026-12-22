@@ -8,6 +8,7 @@ use Drupal\aia\SurveyRepository;
 use Drupal\Core\DependencyInjection\ClassResolverInterface;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Language\LanguageManagerInterface;
 use Drupal\Core\TempStore\PrivateTempStore;
 use Drupal\Core\TempStore\PrivateTempStoreFactory;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -21,6 +22,7 @@ final class ResetAssessmentForm extends FormBase {
     protected PrivateTempStoreFactory $tempStoreFactory,
     protected SurveyRepository $surveyRepository,
     protected ClassResolverInterface $classResolver,
+    protected LanguageManagerInterface $languageManager,
   ) {}
 
   /**
@@ -31,6 +33,7 @@ final class ResetAssessmentForm extends FormBase {
       $container->get('tempstore.private'),
       $container->get('aia.survey_repository'),
       $container->get('class_resolver'),
+      $container->get('language_manager'),
     );
   }
 
@@ -80,6 +83,7 @@ final class ResetAssessmentForm extends FormBase {
       '#attributes' => [
         'class' => ['btn', 'btn-default'],
         'data-aia-reset' => TRUE,
+        'formnovalidate' => 'formnovalidate',
       ],
     ];
     return $form;
@@ -98,10 +102,19 @@ final class ResetAssessmentForm extends FormBase {
    * {@inheritdoc}
    */
   public function submitForm(array &$form, FormStateInterface $form_state): void {
-    foreach (['answers', 'page', 'completed', 'translations', 'answer_language'] as $key) {
+    foreach (['answers', 'page', 'completed', 'translations', 'answer_language', 'updated_at'] as $key) {
       $this->store()->delete($key);
     }
-    $form_state->setRedirect('aia.assessment');
+    $path = explode('/', trim($this->getRequest()->getPathInfo(), '/'))[0] ?? '';
+    $langcode = $path === 'eia' || $this->languageManager->getCurrentLanguage()->getId() === 'fr'
+      ? 'fr'
+      : 'en';
+    $language = $this->languageManager->getLanguage($langcode);
+    $form_state->setRedirect(
+      $langcode === 'fr' ? 'aia.assessment_fr' : 'aia.assessment',
+      [],
+      $language === NULL ? [] : ['language' => $language],
+    );
   }
 
 }

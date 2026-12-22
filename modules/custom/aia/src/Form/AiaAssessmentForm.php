@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\aia\Form;
 
 use Drupal\aia\ConditionEvaluator;
+use Drupal\aia\PortableAssessmentBuilder;
 use Drupal\aia\ScoreCalculator;
 use Drupal\aia\SurveyRepository;
 use Drupal\Component\Utility\Xss;
@@ -28,6 +29,7 @@ final class AiaAssessmentForm extends FormBase {
     protected SurveyRepository $surveyRepository,
     protected ConditionEvaluator $conditionEvaluator,
     protected ScoreCalculator $scoreCalculator,
+    protected PortableAssessmentBuilder $payloadBuilder,
     protected LanguageManagerInterface $languageManager,
     protected PrivateTempStoreFactory $tempStoreFactory,
   ) {}
@@ -40,6 +42,7 @@ final class AiaAssessmentForm extends FormBase {
       $container->get('aia.survey_repository'),
       $container->get('aia.condition_evaluator'),
       $container->get('aia.score_calculator'),
+      $container->get('aia.portable_assessment_builder'),
       $container->get('language_manager'),
       $container->get('tempstore.private'),
     );
@@ -68,6 +71,7 @@ final class AiaAssessmentForm extends FormBase {
   public function buildForm(array $form, FormStateInterface $form_state): array {
     $answers = $this->store()->get('answers') ?? [];
     $liveAnswers = array_replace($answers, $this->questionValuesFromBag($form_state->getUserInput()));
+    $this->purgeHiddenAnswers($liveAnswers);
     $pages = $this->visiblePages($liveAnswers);
     $totalPages = count($pages);
     if (!isset($liveAnswers['projectDetailsPhase'])) {
@@ -85,6 +89,8 @@ final class AiaAssessmentForm extends FormBase {
     // otherwise replace "Please answer the question."
     $form['#attributes']['novalidate'] = 'novalidate';
     $form['#attached']['library'][] = 'aia/assessment';
+    $questions = $this->surveyRepository->getQuestions();
+    $serverRevision = (int) ($this->store()->get('updated_at') ?? 0);
     $form['#attached']['drupalSettings']['aia']['state'] = [
       'version' => 'v1.0.1',
       'currentPage' => max(0, $pageNumber - 1),
@@ -93,13 +99,16 @@ final class AiaAssessmentForm extends FormBase {
       'completed' => (bool) $this->store()->get('completed'),
       'answerLanguage' => $this->store()->get('answer_language')
       ?? $this->getRequest()->getLocale(),
+      'updatedAt' => $serverRevision,
+      'baseRevision' => $serverRevision,
+      'dirty' => FALSE,
     ];
-    // Only auto-restore localStorage on a fresh GET with an empty Drupal
-    // session. Restoring after Next/Previous POSTs sends currentPage 0 and
-    // loops page 1 → 2 → 1.
-    $form['#attached']['drupalSettings']['aia']['allowRestore'] = $this->getRequest()->isMethod('GET')
-      && $answers === []
-      && $pageNumber === 0;
+    $form['#attached']['drupalSettings']['aia']['scoring'] =
+      $this->scoreCalculator->clientConfig($questions);
+    // Restore only on GET; JavaScript and the submit handler compare the
+    // browser's base revision with the current Drupal session revision.
+    $form['#attached']['drupalSettings']['aia']['allowRestore'] =
+      $this->getRequest()->isMethod('GET');
     $form['#attached']['drupalSettings']['aia']['confirmRestart'] = (string) ($ui['alertConfirmRestart'] ?? '');
     $form['#cache']['max-age'] = 0;
     $form['assessment'] = [
@@ -142,10 +151,18 @@ final class AiaAssessmentForm extends FormBase {
       '#attributes' => ['class' => ['btn', 'btn-default', 'aia-source-link']],
     ];
     $form['assessment']['storage_notice'] = [
-      '#type' => 'html_tag',
-      '#tag' => 'p',
-      '#value' => $this->t('Your answers are stored temporarily in this session and mirrored to local browser storage for recovery.'),
+      '#type' => 'container',
       '#attributes' => ['class' => ['alert', 'alert-info', 'mrgn-tp-lg', 'mrgn-bttm-lg']],
+      'text' => [
+        '#markup' => '<p>' . $this->escape(
+          ($page['name'] ?? '') === 'projectDetails'
+            ? (string) ($ui['storagePrivacyNotice'] ?? '')
+            : $this->chrome(
+              'Responses are saved automatically in this browser for recovery.',
+              'Les réponses sont enregistrées automatiquement dans ce navigateur pour permettre leur récupération.',
+            ),
+        ) . '</p>',
+      ],
     ];
     $form['assessment']['file_actions'] = [
       '#type' => 'container',
@@ -186,6 +203,7 @@ final class AiaAssessmentForm extends FormBase {
       '#attributes' => [
         'class' => ['btn', 'btn-default'],
         'data-aia-reset' => TRUE,
+        'formnovalidate' => 'formnovalidate',
       ],
       '#access' => $answers !== [] || $pageNumber > 0,
     ];
@@ -306,10 +324,7 @@ final class AiaAssessmentForm extends FormBase {
         '#attributes' => ['class' => ['btn', $pageNumber === count($pages) - 1 ? 'btn-primary' : 'btn-success']],
       ];
     }
-    $score = $this->scoreCalculator->calculate(
-      $this->surveyRepository->getQuestions(),
-      $liveAnswers,
-    );
+    $score = $this->scoreCalculator->calculate($questions, $liveAnswers);
     $form['assessment']['score'] = [
       '#type' => 'html_tag',
       '#tag' => 'div',
@@ -344,6 +359,22 @@ final class AiaAssessmentForm extends FormBase {
           (string) $score['mitigation'],
         )
       ),
+    ];
+    $form['assessment']['report_problem'] = [
+      '#type' => 'container',
+      '#weight' => 120,
+      '#attributes' => ['class' => ['aia-report-problem', 'mrgn-tp-lg']],
+      'link' => [
+        '#type' => 'link',
+        '#title' => $this->chrome(
+          'Report a problem on this page',
+          'Signaler un problème sur cette page',
+        ),
+        '#url' => Url::fromUri($currentLangcode === 'fr'
+          ? 'https://www.canada.ca/fr/signaler-probleme.html'
+          : 'https://www.canada.ca/en/report-problem.html'),
+        '#attributes' => ['class' => ['btn', 'btn-default']],
+      ],
     ];
     return $form;
   }
@@ -409,7 +440,7 @@ final class AiaAssessmentForm extends FormBase {
       '#description' => Markup::create(Xss::filterAdmin($description)),
       '#required' => $required,
       '#default_value' => $default,
-      '#wrapper_attributes' => ['class' => ['form-group']],
+      '#wrapper_attributes' => ['class' => ['form-group', 'aia-question']],
     ];
     if ($required) {
       $element['#required_error'] = $this->chrome(
@@ -422,7 +453,7 @@ final class AiaAssessmentForm extends FormBase {
       $help = $this->surveyRepository->text($question['help']);
       if ($help !== '') {
         $element['#suffix'] = Markup::create(sprintf(
-          '<details class="well well-sm"><summary>%s</summary><div>%s</div></details>',
+          '<details class="well well-sm aia-question-help"><summary>%s</summary><div>%s</div></details>',
           $this->escape((string) $this->t('Show help')),
           Xss::filterAdmin($help),
         ));
@@ -438,8 +469,18 @@ final class AiaAssessmentForm extends FormBase {
 
       case 'dropdown':
         $element['#type'] = 'select';
-        $element['#empty_option'] = $this->t('- Select -');
+        $element['#empty_option'] = $this->chrome('- Choose -', '- Sélectionner -');
         $element['#options'] = $this->options($question);
+        if (
+          ($question['name'] ?? '') === 'projectDetailsDepartment-NS' &&
+          is_scalar($default) &&
+          !isset($element['#options'][(string) $default])
+        ) {
+          $legacyLabel = $this->surveyRepository->legacyDepartmentLabel((string) $default);
+          if ($legacyLabel !== '') {
+            $element['#options'][(string) $default] = $legacyLabel;
+          }
+        }
         $element['#ajax'] = $this->ajaxDefinition();
         $element['#limit_validation_errors'] = [];
         $element['#attributes']['class'][] = 'form-control';
@@ -464,6 +505,10 @@ final class AiaAssessmentForm extends FormBase {
         $element['#type'] = 'textfield';
         if (($question['inputType'] ?? '') === 'number') {
           $element['#type'] = 'number';
+        }
+        else {
+          // SurveyJS does not impose Drupal's implicit 128-character limit.
+          $element['#maxlength'] = 65_535;
         }
         $element['#attributes']['class'][] = 'form-control';
         break;
@@ -490,7 +535,10 @@ final class AiaAssessmentForm extends FormBase {
     return [
       'callback' => '::ajaxRebuild',
       'wrapper' => 'aia-form-wrapper',
-      'event' => 'change',
+      // JavaScript emits this event after rapid changes settle, preventing
+      // overlapping wrapper rebuilds from restoring stale checkbox values.
+      'event' => 'aia:conditional-change',
+      'disable-refocus' => TRUE,
     ];
   }
 
@@ -513,7 +561,7 @@ final class AiaAssessmentForm extends FormBase {
     if ($pageNumber >= $lastPage) {
       $this->store()->set('completed', TRUE);
       $this->store()->set('answer_language', $this->getRequest()->getLocale());
-      $form_state->setRedirect('aia.results');
+      $form_state->setRedirect($this->resultsRoute(), [], $this->routeOptions());
       return;
     }
 
@@ -530,7 +578,7 @@ final class AiaAssessmentForm extends FormBase {
     $this->savePageAnswers($form_state, $pageNumber);
     $this->store()->set('completed', TRUE);
     $this->store()->set('answer_language', $this->getRequest()->getLocale());
-    $form_state->setRedirect('aia.results');
+    $form_state->setRedirect($this->resultsRoute(), [], $this->routeOptions());
   }
 
   /**
@@ -550,8 +598,21 @@ final class AiaAssessmentForm extends FormBase {
   public function switchLanguage(array &$form, FormStateInterface $form_state): void {
     $pageNumber = (int) ($this->store()->get('page') ?? 0);
     $this->savePageAnswers($form_state, $pageNumber);
-    $langcode = (string) ($form_state->getTriggeringElement()['#aia_language'] ?? 'en');
-    $form_state->setRedirect($langcode === 'fr' ? 'aia.assessment_fr' : 'aia.assessment');
+    $trigger = $form_state->getTriggeringElement();
+    $langcode = (string) (
+      $trigger['#attributes']['lang']
+      ?? $trigger['#aia_language']
+      ?? ($this->isFrenchRequest() ? 'en' : 'fr')
+    );
+    $options = [];
+    if ($language = $this->languageManager->getLanguage($langcode)) {
+      $options['language'] = $language;
+    }
+    $form_state->setRedirect(
+      $langcode === 'fr' ? 'aia.assessment_fr' : 'aia.assessment',
+      [],
+      $options,
+    );
   }
 
   /**
@@ -560,15 +621,14 @@ final class AiaAssessmentForm extends FormBase {
   public function exportAssessment(array &$form, FormStateInterface $form_state): void {
     $pageNumber = (int) ($this->store()->get('page') ?? 0);
     $this->savePageAnswers($form_state, $pageNumber);
-    $payload = [
-      'version' => 'v1.0.1',
-      'currentPage' => max(0, $pageNumber - 1),
-      'data' => $this->store()->get('answers') ?? [],
-      'translationsOnResult' => $this->store()->get('translations') ?? [],
-      'completed' => (bool) $this->store()->get('completed'),
-      'answerLanguage' => $this->store()->get('answer_language')
-      ?? $this->getRequest()->getLocale(),
-    ];
+    $payload = $this->payloadBuilder->build(
+      $this->store()->get('answers') ?? [],
+      $pageNumber,
+      $this->store()->get('translations') ?? [],
+      (bool) $this->store()->get('completed'),
+      (string) ($this->store()->get('answer_language') ?? $this->getRequest()->getLocale()),
+      (int) ($this->store()->get('updated_at') ?? $this->timestamp()),
+    );
     $response = new Response(
       json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
     );
@@ -607,7 +667,8 @@ final class AiaAssessmentForm extends FormBase {
     $this->store()->delete('completed');
     $this->store()->delete('translations');
     $this->store()->delete('answer_language');
-    $form_state->setRedirect('aia.assessment');
+    $this->store()->delete('updated_at');
+    $form_state->setRedirect($this->assessmentRoute(), [], $this->routeOptions());
   }
 
   /**
@@ -642,9 +703,11 @@ final class AiaAssessmentForm extends FormBase {
     }
 
     $answers = $this->normalizeImportedAnswers($payload['data']);
+    $this->purgeHiddenAnswers($answers);
     $translations = is_array($payload['translationsOnResult'] ?? NULL)
       ? $this->normalizeImportedTranslations($payload['translationsOnResult'])
       : [];
+    $translations = $this->filterTranslationsForAnswers($translations, $answers);
     $this->store()->set('translations', $translations);
     $this->restorePayload(
       $answers,
@@ -658,7 +721,9 @@ final class AiaAssessmentForm extends FormBase {
     );
     $this->messenger()->addStatus($this->t('Assessment progress loaded.'));
     $form_state->setRedirect(
-      $this->store()->get('completed') ? 'aia.results' : 'aia.assessment',
+      $this->store()->get('completed') ? $this->resultsRoute() : $this->assessmentRoute(),
+      [],
+      $this->routeOptions(),
     );
   }
 
@@ -666,7 +731,11 @@ final class AiaAssessmentForm extends FormBase {
    * Restores progress mirrored to browser local storage.
    */
   public function restoreBrowserProgress(array &$form, FormStateInterface $form_state): void {
-    $rawPayload = (string) $form_state->getValue('client_restore_payload');
+    $rawPayload = (string) (
+      $form_state->getValue('client_restore_payload')
+      ?? $form_state->getUserInput()['client_restore_payload']
+      ?? ''
+    );
     if (strlen($rawPayload) > 2_000_000) {
       $this->messenger()->addError($this->t('Browser progress could not be restored because it is larger than 2 MB.'));
       $form_state->setRebuild();
@@ -690,10 +759,27 @@ final class AiaAssessmentForm extends FormBase {
       $form_state->setRebuild();
       return;
     }
+    $currentRevision = (int) ($this->store()->get('updated_at') ?? 0);
+    $currentAnswers = $this->store()->get('answers') ?? [];
+    $hasBaseRevision = array_key_exists('baseRevision', $payload);
+    $baseRevision = (int) ($payload['baseRevision'] ?? 0);
+    if (
+      ($hasBaseRevision && $currentRevision !== 0 && $baseRevision !== $currentRevision) ||
+      (!$hasBaseRevision && $currentAnswers !== [])
+    ) {
+      $this->messenger()->addError($this->t('Browser progress was not restored because newer session data is available.'));
+      $form_state->setRebuild();
+      return;
+    }
     $answers = $this->normalizeImportedAnswers($payload['data']);
-    $this->store()->set('translations', is_array($payload['translationsOnResult'] ?? NULL)
+    $this->purgeHiddenAnswers($answers);
+    $translations = is_array($payload['translationsOnResult'] ?? NULL)
       ? $this->normalizeImportedTranslations($payload['translationsOnResult'])
-      : []);
+      : [];
+    $this->store()->set(
+      'translations',
+      $this->filterTranslationsForAnswers($translations, $answers),
+    );
     $this->restorePayload(
       $answers,
       (int) ($payload['currentPage'] ?? 0),
@@ -705,8 +791,15 @@ final class AiaAssessmentForm extends FormBase {
         : NULL,
     );
     $this->messenger()->addStatus($this->t('Browser progress restored.'));
+    $restoreLanguage = ($payload['interfaceLanguage'] ?? NULL) === 'fr'
+      ? 'fr'
+      : ($this->isFrenchRequest() ? 'fr' : 'en');
     $form_state->setRedirect(
-      $this->store()->get('completed') ? 'aia.results' : 'aia.assessment',
+      $this->store()->get('completed')
+        ? ($restoreLanguage === 'fr' ? 'aia.results_fr' : $this->resultsRoute())
+        : ($restoreLanguage === 'fr' ? 'aia.assessment_fr' : $this->assessmentRoute()),
+      [],
+      $this->routeOptions($restoreLanguage),
     );
   }
 
@@ -724,6 +817,11 @@ final class AiaAssessmentForm extends FormBase {
     if (isset($answers['impact4']) && !isset($answers['decisionSector3'])) {
       $answers['decisionSector3'] = $answers['impact4'];
       unset($answers['impact4']);
+    }
+    if (is_scalar($answers['projectDetailsDepartment-NS'] ?? NULL)) {
+      $answers['projectDetailsDepartment-NS'] = $this->surveyRepository->normalizeDepartment(
+        (string) $answers['projectDetailsDepartment-NS'],
+      );
     }
 
     $normalized = [];
@@ -744,6 +842,13 @@ final class AiaAssessmentForm extends FormBase {
         static fn (array $choice): string => (string) ($choice['value'] ?? ''),
         $question['choices'] ?? [],
       ), TRUE);
+      if (
+        $name === 'projectDetailsDepartment-NS' &&
+        is_scalar($value) &&
+        $this->surveyRepository->legacyDepartmentLabel((string) $value) !== ''
+      ) {
+        $choices[(string) $value] = TRUE;
+      }
       if ($type === 'checkbox' && is_array($value)) {
         $selected = array_values(array_unique(array_filter(
           array_map(
@@ -787,6 +892,22 @@ final class AiaAssessmentForm extends FormBase {
       }
     }
     return $normalized;
+  }
+
+  /**
+   * Keeps translations only for retained, answered free-text questions.
+   */
+  private function filterTranslationsForAnswers(array $translations, array $answers): array {
+    $questions = $this->surveyRepository->getQuestionsByName();
+    return array_filter(
+      $translations,
+      static fn (string $name): bool =>
+        array_key_exists($name, $answers) &&
+        $answers[$name] !== '' &&
+        $answers[$name] !== NULL &&
+        in_array($questions[$name]['type'] ?? '', ['text', 'comment'], TRUE),
+      ARRAY_FILTER_USE_KEY,
+    );
   }
 
   /**
@@ -841,6 +962,7 @@ final class AiaAssessmentForm extends FormBase {
     elseif ($answers !== []) {
       $this->store()->set('answer_language', $this->getRequest()->getLocale());
     }
+    $this->store()->set('updated_at', $this->timestamp());
   }
 
   /**
@@ -883,7 +1005,23 @@ final class AiaAssessmentForm extends FormBase {
 
     $this->purgeHiddenAnswers($answers);
     $this->store()->set('answers', $answers);
+    $this->store()->set(
+      'translations',
+      $this->filterTranslationsForAnswers(
+        $this->store()->get('translations') ?? [],
+        $answers,
+      ),
+    );
+    $this->store()->set('updated_at', $this->timestamp());
     $this->store()->delete('completed');
+  }
+
+  /**
+   * Returns a millisecond revision timestamp for browser/server precedence.
+   */
+  private function timestamp(): int {
+    $currentRevision = (int) ($this->store()->get('updated_at') ?? 0);
+    return max($currentRevision + 1, (int) floor(microtime(TRUE) * 1000));
   }
 
   /**
@@ -952,10 +1090,17 @@ final class AiaAssessmentForm extends FormBase {
    * Builds one score-bar cell with desktop and mobile labels.
    */
   private function scoreItem(string $fullLabel, string $shortLabel, string $value): string {
+    $key = match ($shortLabel) {
+      'IL' => 'level',
+      'RS' => 'raw',
+      'MS' => 'mitigation',
+      default => 'total',
+    };
     return sprintf(
-      '<div class="aia-current-score__item"><span class="aia-score-full">%s</span><span class="aia-score-short">%s</span>: %s</div>',
+      '<div class="aia-current-score__item"><span class="aia-score-full">%s</span><span class="aia-score-short">%s</span>: <span data-aia-score="%s">%s</span></div>',
       $this->escape($fullLabel),
       $this->escape($shortLabel),
+      $key,
       $this->escape($value),
     );
   }
@@ -980,6 +1125,48 @@ final class AiaAssessmentForm extends FormBase {
       13 => $ui['deRiskingAndMitigationMeasuresP'] ?? 'Privacy',
     ];
     return sprintf('Section %d: %s', $index, (string) ($titles[$index] ?? $index));
+  }
+
+  /**
+   * Returns the questionnaire route for the current interface language.
+   */
+  private function assessmentRoute(): string {
+    return $this->isFrenchRequest()
+      ? 'aia.assessment_fr'
+      : 'aia.assessment';
+  }
+
+  /**
+   * Returns the results route for the current interface language.
+   */
+  private function resultsRoute(): string {
+    return $this->isFrenchRequest()
+      ? 'aia.results_fr'
+      : 'aia.results';
+  }
+
+  /**
+   * Returns explicit language options so outbound processing keeps the route.
+   */
+  private function routeOptions(?string $langcode = NULL): array {
+    $langcode ??= $this->isFrenchRequest() ? 'fr' : 'en';
+    $language = $this->languageManager->getLanguage($langcode);
+    return $language === NULL ? [] : ['language' => $language];
+  }
+
+  /**
+   * Checks both negotiation and the bilingual route during form submissions.
+   */
+  private function isFrenchRequest(): bool {
+    $path = explode('/', trim($this->getRequest()->getPathInfo(), '/'))[0] ?? '';
+    $refererPath = (string) parse_url(
+      (string) $this->getRequest()->headers->get('referer', ''),
+      PHP_URL_PATH,
+    );
+    $refererRoot = explode('/', trim($refererPath, '/'))[0] ?? '';
+    return $path === 'eia'
+      || $refererRoot === 'eia'
+      || $this->languageManager->getCurrentLanguage()->getId() === 'fr';
   }
 
   /**

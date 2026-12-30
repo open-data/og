@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 
+use Drupal\aia\AiaPath;
 use Drupal\aia\ConditionEvaluator;
 use Drupal\aia\AssessmentReportBuilder;
 use Drupal\aia\InstitutionDirectory;
@@ -268,6 +269,23 @@ aia_assert(count($required) === 1 && $required[0]['name'] === 'projectDetailsPha
 
 aia_assert(max(0, 1 - 1) === 0, 'First content page exports as currentPage 0.');
 aia_assert(max(1, min(0 + 1, 13)) === 1, 'currentPage 0 restores to Drupal page 1.');
+
+aia_assert(AiaPath::langcodeFromPath('/aia') === 'en', 'English /aia is the default assessment language.');
+aia_assert(AiaPath::langcodeFromPath('/aia/results') === 'en', 'English results stay on /aia.');
+aia_assert(AiaPath::langcodeFromPath('/en/aia') === 'en', 'A language prefix does not change /aia.');
+aia_assert(AiaPath::langcodeFromPath('/eia') === 'fr', 'French assessment language comes from /eia.');
+aia_assert(AiaPath::langcodeFromPath('/fr/eia/results') === 'fr', 'Prefixed /eia stays French.');
+aia_assert(AiaPath::langcodeFromPath('/fr') === 'en', 'A French site path is not treated as an AIA language.');
+aia_assert(!AiaPath::isFrenchPath('/aia'), 'Start on /aia is not French.');
+
+$exportController = (string) file_get_contents(dirname(__DIR__) . '/src/Controller/AssessmentFileController.php');
+$pdfController = (string) file_get_contents(dirname(__DIR__) . '/src/Controller/PdfController.php');
+$formExport = (string) file_get_contents(dirname(__DIR__) . '/src/Form/AiaAssessmentForm.php');
+$resultJs = (string) file_get_contents(dirname(__DIR__) . '/js/aia.js');
+aia_assert(str_contains($exportController, 'setCacheMaxAge(0)'), 'JSON export responses are uncached.');
+aia_assert(str_contains($pdfController, 'setCacheMaxAge(0)'), 'PDF export responses are uncached.');
+aia_assert(str_contains($formExport, 'setCacheMaxAge(0)'), 'Questionnaire Save downloads are uncached.');
+aia_assert(!str_contains($resultJs, "[data-aia-result-export], [data-aia-result-navigation]"), 'Result export links keep their native download click.');
 
 foreach (['en', 'fr'] as $language) {
   $ui = json_decode((string) file_get_contents(dirname(__DIR__) . '/data/' . $language . '.json'), TRUE, 512, JSON_THROW_ON_ERROR);

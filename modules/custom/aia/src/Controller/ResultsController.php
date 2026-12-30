@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\aia\Controller;
 
+use Drupal\aia\AiaPath;
 use Drupal\aia\AssessmentReportBuilder;
 use Drupal\aia\Form\ResetAssessmentForm;
 use Drupal\aia\Form\ResultsTranslationForm;
@@ -57,7 +58,7 @@ final class ResultsController extends ControllerBase {
    * Builds the score and grouped answer report.
    */
   public function view(): array|RedirectResponse {
-    $currentLangcode = $this->resultsLanguageManager->getCurrentLanguage()->getId() === 'fr' ? 'fr' : 'en';
+    $currentLangcode = AiaPath::langcodeFromPath(\Drupal::request()->getPathInfo());
     $currentLanguage = $this->resultsLanguageManager->getLanguage($currentLangcode);
     $currentRouteOptions = $currentLanguage === NULL ? [] : ['language' => $currentLanguage];
     $englishLanguage = $this->resultsLanguageManager->getLanguage('en');
@@ -73,7 +74,7 @@ final class ResultsController extends ControllerBase {
     $answers = $this->store()->get('answers') ?? [];
     $questions = $this->surveyRepository->getQuestions();
     $score = $this->scoreCalculator->calculate($questions, $answers);
-    $ui = $this->surveyRepository->getUiData();
+    $ui = $this->surveyRepository->getUiData($currentLangcode);
     $answerLanguage = $this->store()->get('answer_language') === 'fr' ? 'fr' : 'en';
     $otherLangcode = $currentLangcode === 'fr' ? 'en' : 'fr';
     $languageLinks = [];

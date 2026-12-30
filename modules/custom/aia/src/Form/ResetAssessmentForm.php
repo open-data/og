@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\aia\Form;
 
+use Drupal\aia\AiaPath;
 use Drupal\aia\SurveyRepository;
 use Drupal\Core\DependencyInjection\ClassResolverInterface;
 use Drupal\Core\Form\FormBase;
@@ -55,7 +56,9 @@ final class ResetAssessmentForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state): array {
-    $ui = $this->surveyRepository->getUiData();
+    $ui = $this->surveyRepository->getUiData(
+      AiaPath::langcodeFromPath($this->getRequest()->getPathInfo()),
+    );
     $form['#attributes']['class'][] = 'aia-toolbar-form';
     $form['aia_import'] = [
       '#type' => 'file',
@@ -105,10 +108,7 @@ final class ResetAssessmentForm extends FormBase {
     foreach (['answers', 'page', 'completed', 'translations', 'answer_language', 'updated_at'] as $key) {
       $this->store()->delete($key);
     }
-    $path = explode('/', trim($this->getRequest()->getPathInfo(), '/'))[0] ?? '';
-    $langcode = $path === 'eia' || $this->languageManager->getCurrentLanguage()->getId() === 'fr'
-      ? 'fr'
-      : 'en';
+    $langcode = AiaPath::langcodeFromPath($this->getRequest()->getPathInfo());
     $language = $this->languageManager->getLanguage($langcode);
     $form_state->setRedirect(
       $langcode === 'fr' ? 'aia.assessment_fr' : 'aia.assessment',

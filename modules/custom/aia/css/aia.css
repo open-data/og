@@ -12,17 +12,57 @@
 .aia-toolbar-links,
 .aia-file-actions,
 .aia-nav-actions,
+.aia-export,
 .aia-file-actions .form-item,
 .aia-file-actions .form-actions,
 .aia-file-actions form,
+.aia-file-actions .js-form-item,
+.aia-file-actions .form-type-file,
 .aia-toolbar-form,
 .aia-toolbar-form .form-item,
-.aia-toolbar-form .form-actions {
+.aia-toolbar-form .js-form-item,
+.aia-toolbar-form .form-actions,
+.aia-toolbar-form .form-type-file {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
+}
+
+.aia-toolbar-links,
+.aia-file-actions,
+.aia-nav-actions {
   margin-block-end: 1rem;
+}
+
+.aia-file-actions .form-item,
+.aia-file-actions .js-form-item,
+.aia-file-actions .form-type-file,
+.aia-toolbar-form .form-item,
+.aia-toolbar-form .js-form-item,
+.aia-toolbar-form .form-type-file,
+.aia-file-actions .form-actions,
+.aia-toolbar-form .form-actions {
+  margin: 0;
+  padding: 0;
+}
+
+.aia-file-actions .btn,
+.aia-toolbar-form .btn,
+.aia-nav-actions .btn,
+.aia-export .btn,
+.aia-file-actions label.btn,
+.aia-toolbar-form label.btn,
+.aia-file-actions a.btn,
+.aia-results a.btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.375rem;
+  min-height: 2.375rem;
+  margin: 0;
+  vertical-align: middle;
 }
 
 .aia-toolbar-links {
@@ -258,6 +298,10 @@
   margin-block-start: 2rem;
 }
 
+.aia-export h2 {
+  flex: 1 0 100%;
+}
+
 .aia-route .wb-share {
   display: none !important;
 }
@@ -265,14 +309,26 @@
 @media (max-width: 767px) {
   .aia-toolbar-links,
   .aia-file-actions,
-  .aia-nav-actions {
+  .aia-nav-actions,
+  .aia-export,
+  .aia-file-actions form,
+  .aia-file-actions .form-item,
+  .aia-file-actions .form-actions,
+  .aia-toolbar-form,
+  .aia-toolbar-form .form-item,
+  .aia-toolbar-form .form-actions {
     align-items: stretch;
     flex-direction: column;
+    width: 100%;
   }
 
   .aia-toolbar-links .btn,
   .aia-file-actions .btn,
-  .aia-nav-actions .btn {
+  .aia-file-actions label.btn,
+  .aia-nav-actions .btn,
+  .aia-export .btn,
+  .aia-toolbar-form .btn,
+  .aia-toolbar-form label.btn {
     width: 100%;
   }
 

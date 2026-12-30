@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\aia\Controller;
 
 use Drupal\aia\PortableAssessmentBuilder;
+use Drupal\Core\Cache\CacheableResponse;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\TempStore\PrivateTempStore;
 use Drupal\Core\TempStore\PrivateTempStoreFactory;
@@ -51,12 +52,14 @@ final class AssessmentFileController extends ControllerBase {
         ?? $this->languageManager()->getCurrentLanguage()->getId()),
       (int) ($this->store()->get('updated_at') ?? 0),
     );
-    $response = new Response(
+    $response = new CacheableResponse(
       json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
     );
     $response->headers->set('Content-Type', 'application/json; charset=UTF-8');
     $response->headers->set('Content-Disposition', 'attachment; filename="AIA Results.json"');
     $response->headers->set('Cache-Control', 'private, no-store');
+    $response->getCacheableMetadata()->setCacheMaxAge(0);
+    $response->getCacheableMetadata()->addCacheContexts(['session', 'user']);
     return $response;
   }
 

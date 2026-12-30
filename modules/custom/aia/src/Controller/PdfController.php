@@ -6,15 +6,17 @@ namespace Drupal\aia\Controller;
 
 use Dompdf\Dompdf;
 use Dompdf\Options;
+use Drupal\aia\AiaPath;
 use Drupal\aia\AssessmentReportBuilder;
 use Drupal\aia\ScoreCalculator;
 use Drupal\aia\SurveyRepository;
+use Drupal\Core\Cache\CacheableRedirectResponse;
+use Drupal\Core\Cache\CacheableResponse;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\TempStore\PrivateTempStore;
 use Drupal\Core\TempStore\PrivateTempStoreFactory;
 use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
-use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -53,7 +55,15 @@ final class PdfController extends ControllerBase {
    */
   public function download(string $language): Response {
     if (!$this->store()->get('completed')) {
-      return new RedirectResponse(Url::fromRoute('aia.assessment')->toString());
+      $french = AiaPath::isFrenchPath(\Drupal::request()->getPathInfo());
+      $languageObject = $this->languageManager()->getLanguage($french ? 'fr' : 'en');
+      $response = new CacheableRedirectResponse(Url::fromRoute(
+        $french ? 'aia.assessment_fr' : 'aia.assessment',
+        [],
+        $languageObject === NULL ? [] : ['language' => $languageObject],
+      )->toString());
+      $response->getCacheableMetadata()->setCacheMaxAge(0);
+      return $response;
     }
     $language = $language === 'fr' ? 'fr' : 'en';
     $answers = $this->store()->get('answers') ?? [];
@@ -145,10 +155,12 @@ final class PdfController extends ControllerBase {
     $pdf->setPaper('letter');
     $pdf->render();
 
-    $response = new Response($pdf->output());
+    $response = new CacheableResponse($pdf->output());
     $response->headers->set('Content-Type', 'application/pdf');
     $response->headers->set('Content-Disposition', sprintf('attachment; filename="aia-%s.pdf"', $language));
     $response->headers->set('Cache-Control', 'private, no-store');
+    $response->getCacheableMetadata()->setCacheMaxAge(0);
+    $response->getCacheableMetadata()->addCacheContexts(['session', 'user']);
     return $response;
   }
 

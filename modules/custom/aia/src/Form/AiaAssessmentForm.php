@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Drupal\aia\Form;
 
+use Drupal\aia\AiaPath;
 use Drupal\aia\ConditionEvaluator;
 use Drupal\aia\PortableAssessmentBuilder;
 use Drupal\aia\ScoreCalculator;
 use Drupal\aia\SurveyRepository;
 use Drupal\Component\Utility\Xss;
+use Drupal\Core\Cache\CacheableResponse;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Language\LanguageManagerInterface;
@@ -18,7 +20,6 @@ use Drupal\Core\TempStore\PrivateTempStoreFactory;
 use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
-use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Provides the native, multi-step AIA questionnaire.
@@ -83,8 +84,13 @@ final class AiaAssessmentForm extends FormBase {
     $pageNumber = max(0, min($pageNumber, count($pages) - 1));
     $page = $pages[$pageNumber] ?? [];
 
-    $ui = $this->surveyRepository->getUiData();
+    $ui = $this->surveyRepository->getUiData($this->isFrenchRequest() ? 'fr' : 'en');
     $form['#tree'] = FALSE;
+    $form['#action'] = Url::fromRoute(
+      $this->assessmentRoute(),
+      [],
+      $this->routeOptions(),
+    )->toString();
     // SurveyJS checkErrorsMode is onNextPage; HTML5 required tooltips would
     // otherwise replace "Please answer the question."
     $form['#attributes']['novalidate'] = 'novalidate';
@@ -131,7 +137,7 @@ final class AiaAssessmentForm extends FormBase {
         'aria-label' => $this->t('Language selection'),
       ],
     ];
-    $currentLangcode = $this->languageManager->getCurrentLanguage()->getId() === 'fr' ? 'fr' : 'en';
+    $currentLangcode = $this->isFrenchRequest() ? 'fr' : 'en';
     $otherLangcode = $currentLangcode === 'fr' ? 'en' : 'fr';
     $form['assessment']['toolbar_links']['language_links'][$otherLangcode] = [
       '#type' => 'submit',
@@ -429,7 +435,7 @@ final class AiaAssessmentForm extends FormBase {
     $description = $this->surveyRepository->text($question['description'] ?? NULL);
     $title = $this->surveyRepository->text($question['title'] ?? $question['name'] ?? '');
     $required = (bool) ($question['isRequired'] ?? FALSE);
-    $langcode = $this->languageManager->getCurrentLanguage()->getId() === 'fr' ? 'fr' : 'en';
+    $langcode = $this->isFrenchRequest() ? 'fr' : 'en';
     $titleMarkup = $this->escape($title);
     if ($required) {
       $requiredLabel = $langcode === 'fr' ? 'obligatoire' : 'required';
@@ -629,12 +635,14 @@ final class AiaAssessmentForm extends FormBase {
       (string) ($this->store()->get('answer_language') ?? $this->getRequest()->getLocale()),
       (int) ($this->store()->get('updated_at') ?? $this->timestamp()),
     );
-    $response = new Response(
+    $response = new CacheableResponse(
       json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
     );
     $response->headers->set('Content-Type', 'application/json; charset=UTF-8');
     $response->headers->set('Content-Disposition', 'attachment; filename="AIA Results.json"');
     $response->headers->set('Cache-Control', 'private, no-store');
+    $response->getCacheableMetadata()->setCacheMaxAge(0);
+    $response->getCacheableMetadata()->addCacheContexts(['session', 'user']);
     $form_state->setResponse($response);
   }
 
@@ -1155,27 +1163,17 @@ final class AiaAssessmentForm extends FormBase {
   }
 
   /**
-   * Checks both negotiation and the bilingual route during form submissions.
+   * Uses the public /eia path as the only French assessment signal.
    */
   private function isFrenchRequest(): bool {
-    $path = explode('/', trim($this->getRequest()->getPathInfo(), '/'))[0] ?? '';
-    $refererPath = (string) parse_url(
-      (string) $this->getRequest()->headers->get('referer', ''),
-      PHP_URL_PATH,
-    );
-    $refererRoot = explode('/', trim($refererPath, '/'))[0] ?? '';
-    return $path === 'eia'
-      || $refererRoot === 'eia'
-      || $this->languageManager->getCurrentLanguage()->getId() === 'fr';
+    return AiaPath::isFrenchPath($this->getRequest()->getPathInfo());
   }
 
   /**
    * SurveyJS chrome that must work even when Locale is not enabled.
    */
   private function chrome(string $english, string $french): string {
-    return $this->languageManager->getCurrentLanguage()->getId() === 'fr'
-      ? $french
-      : $english;
+    return $this->isFrenchRequest() ? $french : $english;
   }
 
   /**

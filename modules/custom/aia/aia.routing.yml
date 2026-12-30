@@ -20,6 +20,8 @@ aia.export:
     _controller: '\Drupal\aia\Controller\AssessmentFileController::export'
   requirements:
     _access: 'TRUE'
+  options:
+    no_cache: TRUE
 
 aia.pdf:
   path: '/aia/results/pdf/{language}'
@@ -28,6 +30,8 @@ aia.pdf:
   requirements:
     _access: 'TRUE'
     language: 'en|fr'
+  options:
+    no_cache: TRUE
 
 aia.assessment_fr:
   path: '/eia'
@@ -51,6 +55,8 @@ aia.export_fr:
     _controller: '\Drupal\aia\Controller\AssessmentFileController::export'
   requirements:
     _access: 'TRUE'
+  options:
+    no_cache: TRUE
 
 aia.pdf_fr:
   path: '/eia/results/pdf/{language}'
@@ -59,6 +65,8 @@ aia.pdf_fr:
   requirements:
     _access: 'TRUE'
     language: 'en|fr'
+  options:
+    no_cache: TRUE
 
 aia.legacy.assessment:
   path: '/aia-eia-js'

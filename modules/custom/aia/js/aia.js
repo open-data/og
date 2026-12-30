@@ -206,7 +206,10 @@
     Object.assign(state.data, checkboxValues);
     normalizeVisibleState(state);
     state.completed = false;
-    state.interfaceLanguage = document.documentElement.lang === 'fr' ? 'fr' : 'en';
+    state.interfaceLanguage = /^\/eia(?:\/|$)/.test(window.location.pathname)
+      || /^\/(?:en|fr)\/eia(?:\/|$)/.test(window.location.pathname)
+      ? 'fr'
+      : 'en';
     state.baseRevision = Number(state.baseRevision ?? state.updatedAt ?? 0);
     state.dirty = true;
     state.updatedAt = Math.max(Date.now(), Number(state.updatedAt || 0) + 1);
@@ -533,7 +536,7 @@
 
       once(
         'aia-result-navigation',
-        '[data-aia-result-export], [data-aia-result-navigation]',
+        '[data-aia-result-navigation]',
         context,
       ).forEach((link) => {
         link.addEventListener('pointerdown', () => {
@@ -550,6 +553,24 @@
             queueTranslationSave(translationSaveButton, true);
           }
           navigateWhenAjaxSettles(link);
+        });
+      });
+
+      once(
+        'aia-result-export',
+        '[data-aia-result-export]',
+        context,
+      ).forEach((link) => {
+        link.addEventListener('pointerdown', () => {
+          if (
+            document.activeElement instanceof HTMLTextAreaElement &&
+            document.activeElement.closest('#aia-results-translation-form')
+          ) {
+            document.activeElement.blur();
+          }
+          if (translationSaveButton && translationSavePending) {
+            queueTranslationSave(translationSaveButton, true);
+          }
         });
       });
 

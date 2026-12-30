@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\aia\Form;
 
+use Drupal\aia\AiaPath;
 use Drupal\aia\SurveyRepository;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
@@ -40,7 +41,9 @@ final class ResultsTranslationForm extends FormBase {
   }
 
   public function buildForm(array $form, FormStateInterface $form_state): array {
-    $ui = $this->surveyRepository->getUiData();
+    $ui = $this->surveyRepository->getUiData(
+      AiaPath::langcodeFromPath($this->getRequest()->getPathInfo()),
+    );
     $answers = $this->store()->get('answers') ?? [];
     $translations = $this->store()->get('translations') ?? [];
     $answerLanguage = $this->store()->get('answer_language') === 'fr' ? 'fr' : 'en';
@@ -144,10 +147,7 @@ final class ResultsTranslationForm extends FormBase {
    * Returns to results in the current AIA language.
    */
   private function redirectToCurrentResults(FormStateInterface $formState): void {
-    $path = explode('/', trim($this->getRequest()->getPathInfo(), '/'))[0] ?? '';
-    $langcode = $path === 'eia' || $this->languageManager->getCurrentLanguage()->getId() === 'fr'
-      ? 'fr'
-      : 'en';
+    $langcode = AiaPath::langcodeFromPath($this->getRequest()->getPathInfo());
     $language = $this->languageManager->getLanguage($langcode);
     $formState->setRedirect(
       $langcode === 'fr' ? 'aia.results_fr' : 'aia.results',
